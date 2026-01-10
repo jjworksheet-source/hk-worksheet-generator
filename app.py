@@ -10,6 +10,7 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT
 import io
 import os
 import re
+import math
 
 # --- 1. 字體設定 ---
 def register_chinese_font():
@@ -20,7 +21,7 @@ def register_chinese_font():
     except:
         return False
 
-# --- 2. 文字處理函數 (深度清洗版) ---
+# --- 2. 文字處理函數 ---
 def process_text_format(text):
     if not isinstance(text, str):
         return str(text)
@@ -28,9 +29,9 @@ def process_text_format(text):
     # A. 處理【】專名號
     processed_text = re.sub(r'【】(.*?)【】', r'<u>\1</u>', text)
     
-    # B. 深度清洗開頭 (關鍵修復)
-    # r'^[\s\u3000]+' 意思是由開頭(^)起，移除所有空白(\s)和全形空白(\u3000)
-    processed_text = re.sub(r'^[\s\u3000]+', '', processed_text)
+    # B. 終極清洗：移除所有換行符號 (\n, \r) 和前後空白
+    # 這是解決第 6 題斷行的關鍵
+    processed_text = processed_text.replace('\n', '').replace('\r', '').strip()
     
     return processed_text
 
@@ -51,15 +52,14 @@ def pdf_generator(school_name, title, data_dict, show_word_bank):
     style_info = ParagraphStyle('Info', parent=styles['Normal'], fontName=font_name, fontSize=12, spaceAfter=10*mm)
     style_question = ParagraphStyle('Question', parent=styles['Normal'], fontName=font_name, fontSize=13, leading=20, spaceAfter=5*mm)
     
-    # 定義供詞欄樣式 (強制換行修復)
+    # 供詞欄樣式 (字體加大到 13)
     style_wordbank_text = ParagraphStyle(
         'WordBankText', 
         parent=styles['Normal'], 
         fontName=font_name, 
-        fontSize=12, 
+        fontSize=13,  # <--- 修正：字體加大，與題目一致
         alignment=TA_CENTER,
-        leading=18,
-        wordWrap='CJK' # <--- 關鍵：強制中文字換行
+        leading=18
     )
 
     # 加入標頭
@@ -73,7 +73,6 @@ def pdf_generator(school_name, title, data_dict, show_word_bank):
         
         elements.append(Paragraph("一、供詞填充", ParagraphStyle('SecTitle', parent=styles['Normal'], fontName=font_name, fontSize=14, spaceAfter=5*mm)))
         
-        # 只有當使用者勾選「顯示供詞欄」時才執行
         if show_word_bank:
             all_words = []
             for words_str in df['Words']:
@@ -82,8 +81,21 @@ def pdf_generator(school_name, title, data_dict, show_word_bank):
                     all_words.extend([w.strip() for w in words if w.strip()])
             
             unique_words = list(set(all_words))
-            # 使用 4 個空格分隔，增加辨識度
-            words_display = "    ".join(unique_words)
+            
+            # --- 智慧分行邏輯 (Smart Distribution) ---
+            # 假設一行大約能放 8-9 個詞 (視詞語長度而定，這裡保守估計)
+            # 如果詞語總數超過 9 個，我們強制分成兩行，讓視覺更平衡
+            total_words = len(unique_words)
+            words_display = ""
+            
+            if total_words > 9:
+                mid_point = math.ceil(total_words / 2)
+                part1 = unique_words[:mid_point]
+                part2 = unique_words[mid_point:]
+                # 用 <br/> 強制換行
+                words_display = "    ".join(part1) + "<br/>" + "    ".join(part2)
+            else:
+                words_display = "    ".join(unique_words)
             
             if words_display:
                 word_content = Paragraph(words_display, style_wordbank_text)
@@ -102,7 +114,6 @@ def pdf_generator(school_name, title, data_dict, show_word_bank):
         # 列出題目
         for index, row in df.iterrows():
             raw_content = str(row['Content'])
-            # 呼叫深度清洗函數
             formatted_content = process_text_format(raw_content)
             
             question_text = f"{index + 1}. {formatted_content}"
@@ -114,7 +125,7 @@ def pdf_generator(school_name, title, data_dict, show_word_bank):
 
 # --- 4. 網頁介面 ---
 st.set_page_config(page_title="HK Worksheet Generator")
-st.title("🇭🇰 香港小學中文工作紙生成系統 (v2.1)")
+st.title("🇭🇰 香港小學中文工作紙生成系統 (v2.2)")
 
 if not os.path.exists("Kai.ttf"):
     st.error("⚠️ 錯誤：找不到字型檔 (Kai.ttf)！")
@@ -123,8 +134,6 @@ st.sidebar.header("1. 試卷設定")
 school_input = st.sidebar.text_input("學校名稱", "聖馬可小學")
 title_input = st.sidebar.text_input("試卷標題", "中文科單元評估")
 level_input = st.sidebar.selectbox("選擇年級", ["P1", "P2", "P3", "P4", "P5", "P6"])
-
-# 新增：供詞欄開關
 show_word_bank = st.sidebar.checkbox("顯示供詞欄 (學生版)", value=True)
 
 st.sidebar.header("2. 上傳題庫")
@@ -148,7 +157,6 @@ if uploaded_file is not None:
                 st.success(f"✅ 讀取成功！找到 {len(filtered_df)} 題 {level_input} 題目。")
                 
                 if st.button("📄 生成 PDF 試卷", type="primary"):
-                    # 傳入 show_word_bank 參數
                     pdf_file = pdf_generator(school_input, title_input, data_dict, show_word_bank)
                     st.download_button("⬇️ 下載 PDF", pdf_file, f"{school_input}_{level_input}.pdf", "application/pdf")
             else:
