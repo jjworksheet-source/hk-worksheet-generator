@@ -15,8 +15,8 @@ def register_chinese_font():
     except:
         return False
 
-# 修正：函數名稱改為 PDF Generator (無空格)
-def PDF Generator(school_name, title, questions):
+# 修正：函數名稱改為 pdf_generator (中間用底線連接，不能有空格)
+def pdf_generator(school_name, title, questions):
     buffer = io.BytesIO()
     c = canvas.Canvas(buffer, pagesize=A4)
     width, height = A4
@@ -69,7 +69,7 @@ mock_db = {
 }
 
 if st.button("📄 生成 PDF 試卷", type="primary"):
-    # 修正：呼叫正確的函數名稱 PDF Generator
-    pdf_file = PDF Generator(school_input, title_input, mock_db.get(level))
+    # 修正：呼叫正確的函數名稱 pdf_generator
+    pdf_file = pdf_generator(school_input, title_input, mock_db.get(level))
     st.success("生成成功！")
     st.download_button("⬇️ 下載 PDF", pdf_file, f"{school_input}_{level}.pdf", "application/pdf")
