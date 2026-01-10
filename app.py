@@ -38,6 +38,11 @@ def format_excel_date(date_value):
         return temp_date.strftime("%Y年%m月%d日")
     return str(date_value)
 
+def to_chinese_numeral(n):
+    """將數字轉換為中文數字 (支援 1-10)"""
+    chars = {1: '一', 2: '二', 3: '三', 4: '四', 5: '五', 6: '六', 7: '七', 8: '八', 9: '九', 10: '十'}
+    return chars.get(n, str(n))
+
 def get_styles(font_name):
     styles = getSampleStyleSheet()
     return {
@@ -51,14 +56,16 @@ def get_styles(font_name):
     }
 
 # ==========================================
-# 2. 題型生成模組 (含容錯機制)
+# 2. 題型生成模組 (支援動態題號)
 # ==========================================
 
-def generate_fill_in_blanks(elements, df, styles, show_word_bank):
+def generate_fill_in_blanks(elements, df, styles, show_word_bank, section_num):
     if df.empty: return
-    elements.append(Paragraph("一、供詞填充 (請在橫線上填上適當的詞語)", styles['SectionTitle']))
+    
+    # 使用動態題號
+    num_str = to_chinese_numeral(section_num)
+    elements.append(Paragraph(f"{num_str}、供詞填充 (請在橫線上填上適當的詞語)", styles['SectionTitle']))
 
-    # 檢查必要欄位，如果沒有 Words 欄位，就跳過供詞欄生成
     if 'Words' in df.columns and show_word_bank:
         all_words = []
         for words_str in df['Words']:
@@ -93,13 +100,9 @@ def generate_fill_in_blanks(elements, df, styles, show_word_bank):
             elements.append(Spacer(1, 10*mm))
 
     for index, row in df.iterrows():
-        # 容錯處理：如果沒有 Content 欄位，就顯示錯誤提示
         content = clean_text(row.get('Content', '錯誤：找不到 Content 欄位'))
-        
-        # 容錯處理：如果沒有 Marks 欄位，預設為 2 分
         marks = str(row.get('Marks', '2'))
-        if pd.isna(marks) or marks == 'nan':
-            marks = '2'
+        if pd.isna(marks) or marks == 'nan': marks = '2'
             
         q_data = [[
             Paragraph(f"{index + 1}.", styles['Question']),
@@ -115,9 +118,13 @@ def generate_fill_in_blanks(elements, df, styles, show_word_bank):
         elements.append(q_table)
     elements.append(Spacer(1, 10*mm))
 
-def generate_rewriting(elements, df, styles):
+def generate_rewriting(elements, df, styles, section_num):
     if df.empty: return
-    elements.append(Paragraph("二、改寫句子", styles['SectionTitle']))
+    
+    # 使用動態題號
+    num_str = to_chinese_numeral(section_num)
+    elements.append(Paragraph(f"{num_str}、改寫句子", styles['SectionTitle']))
+    
     for index, row in df.iterrows():
         question = clean_text(row.get('Question', '錯誤：找不到 Question 欄位'))
         marks = str(row.get('Marks', '2'))
@@ -130,9 +137,13 @@ def generate_rewriting(elements, df, styles):
         elements.append(Paragraph(line, styles['Question']))
         elements.append(Spacer(1, 8*mm))
 
-def generate_matching(elements, df, styles):
+def generate_matching(elements, df, styles, section_num):
     if df.empty: return
-    elements.append(Paragraph("三、配對題", styles['SectionTitle']))
+    
+    # 使用動態題號
+    num_str = to_chinese_numeral(section_num)
+    elements.append(Paragraph(f"{num_str}、配對題", styles['SectionTitle']))
+    
     elements.append(Paragraph("(配對題功能開發中...)", styles['Normal']))
     elements.append(Spacer(1, 10*mm))
 
@@ -182,32 +193,39 @@ def main_generator(excel_file):
     elements.append(Paragraph(str(config.get('Paper_Title', '中文試卷')), styles['Title']))
     elements.append(Paragraph(f"姓名：__________   日期：{paper_date}   限時：{config.get('Time_Allowed', '')}", styles['Info']))
     
+    # --- 題號計數器 ---
+    section_counter = 1
+    
     for section in sections:
         if section == 'FillInBlanks':
             sheet_name = 'DB_FillInBlanks'
             if sheet_name in xls.sheet_names:
-                diagnosis.append(f"✅ 生成 {section}")
+                diagnosis.append(f"✅ 生成 {section} (題號: {section_counter})")
                 df = pd.read_excel(xls, sheet_name)
                 show_wb = str(config.get('Show_Word_Bank', 'Yes')).lower() == 'yes'
-                generate_fill_in_blanks(elements, df, styles, show_wb)
+                # 傳入 section_counter
+                generate_fill_in_blanks(elements, df, styles, show_wb, section_counter)
+                section_counter += 1 # 計數器 +1
             else:
                 diagnosis.append(f"⚠️ 跳過 {section}: 找不到分頁 '{sheet_name}'")
                 
         elif section == 'Rewriting':
             sheet_name = 'DB_Rewriting'
             if sheet_name in xls.sheet_names:
-                diagnosis.append(f"✅ 生成 {section}")
+                diagnosis.append(f"✅ 生成 {section} (題號: {section_counter})")
                 df = pd.read_excel(xls, sheet_name)
-                generate_rewriting(elements, df, styles)
+                generate_rewriting(elements, df, styles, section_counter)
+                section_counter += 1 # 計數器 +1
             else:
                 diagnosis.append(f"⚠️ 跳過 {section}: 找不到分頁 '{sheet_name}'")
                 
         elif section == 'Matching':
             sheet_name = 'DB_Matching'
             if sheet_name in xls.sheet_names:
-                diagnosis.append(f"✅ 生成 {section}")
+                diagnosis.append(f"✅ 生成 {section} (題號: {section_counter})")
                 df = pd.read_excel(xls, sheet_name)
-                generate_matching(elements, df, styles)
+                generate_matching(elements, df, styles, section_counter)
+                section_counter += 1 # 計數器 +1
             else:
                 diagnosis.append(f"⚠️ 跳過 {section}: 找不到分頁 '{sheet_name}'")
 
@@ -219,8 +237,8 @@ def main_generator(excel_file):
 # 4. Streamlit UI
 # ==========================================
 
-st.set_page_config(page_title="HK Worksheet System v4.2", layout="wide")
-st.title("🇭🇰 香港小學中文試卷生成系統 (v4.2 容錯版)")
+st.set_page_config(page_title="HK Worksheet System v4.3", layout="wide")
+st.title("🇭🇰 香港小學中文試卷生成系統 (v4.3 動態題號版)")
 
 if not os.path.exists("Kai.ttf"):
     st.error("⚠️ 系統偵測不到 Kai.ttf 字型檔。")
