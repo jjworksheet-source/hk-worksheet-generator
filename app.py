@@ -33,9 +33,7 @@ def clean_text(text):
     return text
 
 def format_excel_date(date_value):
-    """處理 Excel 日期格式 (例如 46023 -> 2026-01-01)"""
     if isinstance(date_value, (int, float)):
-        # Excel base date is usually Dec 30, 1899
         temp_date = datetime.datetime(1899, 12, 30) + datetime.timedelta(days=date_value)
         return temp_date.strftime("%Y年%m月%d日")
     return str(date_value)
@@ -53,14 +51,15 @@ def get_styles(font_name):
     }
 
 # ==========================================
-# 2. 題型生成模組
+# 2. 題型生成模組 (含容錯機制)
 # ==========================================
 
 def generate_fill_in_blanks(elements, df, styles, show_word_bank):
     if df.empty: return
     elements.append(Paragraph("一、供詞填充 (請在橫線上填上適當的詞語)", styles['SectionTitle']))
 
-    if show_word_bank:
+    # 檢查必要欄位，如果沒有 Words 欄位，就跳過供詞欄生成
+    if 'Words' in df.columns and show_word_bank:
         all_words = []
         for words_str in df['Words']:
             if pd.notna(words_str):
@@ -94,8 +93,14 @@ def generate_fill_in_blanks(elements, df, styles, show_word_bank):
             elements.append(Spacer(1, 10*mm))
 
     for index, row in df.iterrows():
-        content = clean_text(row['Content'])
-        marks = str(row['Marks']) if pd.notna(row['Marks']) else "2"
+        # 容錯處理：如果沒有 Content 欄位，就顯示錯誤提示
+        content = clean_text(row.get('Content', '錯誤：找不到 Content 欄位'))
+        
+        # 容錯處理：如果沒有 Marks 欄位，預設為 2 分
+        marks = str(row.get('Marks', '2'))
+        if pd.isna(marks) or marks == 'nan':
+            marks = '2'
+            
         q_data = [[
             Paragraph(f"{index + 1}.", styles['Question']),
             Paragraph(content, styles['Question']),
@@ -114,8 +119,10 @@ def generate_rewriting(elements, df, styles):
     if df.empty: return
     elements.append(Paragraph("二、改寫句子", styles['SectionTitle']))
     for index, row in df.iterrows():
-        question = clean_text(row['Question'])
-        marks = str(row['Marks'])
+        question = clean_text(row.get('Question', '錯誤：找不到 Question 欄位'))
+        marks = str(row.get('Marks', '2'))
+        if pd.isna(marks) or marks == 'nan': marks = '2'
+        
         q_text = f"{index + 1}. {question} ({marks}分)"
         elements.append(Paragraph(q_text, styles['Question']))
         elements.append(Spacer(1, 5*mm))
@@ -130,13 +137,11 @@ def generate_matching(elements, df, styles):
     elements.append(Spacer(1, 10*mm))
 
 # ==========================================
-# 3. 主邏輯控制器 (含診斷功能)
+# 3. 主邏輯控制器
 # ==========================================
 
 def main_generator(excel_file):
     xls = pd.ExcelFile(excel_file)
-    
-    # --- 診斷報告 ---
     diagnosis = []
     diagnosis.append(f"📂 讀取到的分頁: {xls.sheet_names}")
     
@@ -144,30 +149,26 @@ def main_generator(excel_file):
         return None, "找不到 Config 分頁", diagnosis
     
     config_df = pd.read_excel(xls, 'Config')
-    # 確保 Key 和 Value 欄位存在
     if 'Key' not in config_df.columns or 'Value' not in config_df.columns:
          return None, "Config 分頁缺少 'Key' 或 'Value' 欄位標題", diagnosis
 
     config = dict(zip(config_df['Key'], config_df['Value']))
     diagnosis.append(f"⚙️ Config 設定: {config}")
     
-    # 檢查 Sections
     if 'Sections' not in config:
         diagnosis.append("❌ 錯誤: Config 中找不到 'Sections' 這個 Key！")
         sections = []
     else:
         sections_raw = str(config.get('Sections', ''))
         sections = [s.strip() for s in sections_raw.split(',')]
-        diagnosis.append(f"📋 預計生成題型 (Sections): {sections}")
+        diagnosis.append(f"📋 預計生成題型: {sections}")
 
-    # 讀取學校
     school_name = "聖馬可小學"
     if 'Schools' in xls.sheet_names:
         schools_df = pd.read_excel(xls, 'Schools')
         if not schools_df.empty:
             school_name = schools_df.iloc[0]['School_Name']
 
-    # 初始化 PDF
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, 
                             rightMargin=15*mm, leftMargin=15*mm, 
@@ -176,18 +177,16 @@ def main_generator(excel_file):
     font_name = register_chinese_font()
     styles = get_styles(font_name)
     
-    # 畫標頭
     paper_date = format_excel_date(config.get('Date', ''))
     elements.append(Paragraph(school_name, styles['School']))
     elements.append(Paragraph(str(config.get('Paper_Title', '中文試卷')), styles['Title']))
     elements.append(Paragraph(f"姓名：__________   日期：{paper_date}   限時：{config.get('Time_Allowed', '')}", styles['Info']))
     
-    # 生成題目
     for section in sections:
         if section == 'FillInBlanks':
             sheet_name = 'DB_FillInBlanks'
             if sheet_name in xls.sheet_names:
-                diagnosis.append(f"✅ 正在生成 {section} (找到分頁 {sheet_name})")
+                diagnosis.append(f"✅ 生成 {section}")
                 df = pd.read_excel(xls, sheet_name)
                 show_wb = str(config.get('Show_Word_Bank', 'Yes')).lower() == 'yes'
                 generate_fill_in_blanks(elements, df, styles, show_wb)
@@ -197,7 +196,7 @@ def main_generator(excel_file):
         elif section == 'Rewriting':
             sheet_name = 'DB_Rewriting'
             if sheet_name in xls.sheet_names:
-                diagnosis.append(f"✅ 正在生成 {section} (找到分頁 {sheet_name})")
+                diagnosis.append(f"✅ 生成 {section}")
                 df = pd.read_excel(xls, sheet_name)
                 generate_rewriting(elements, df, styles)
             else:
@@ -206,13 +205,11 @@ def main_generator(excel_file):
         elif section == 'Matching':
             sheet_name = 'DB_Matching'
             if sheet_name in xls.sheet_names:
-                diagnosis.append(f"✅ 正在生成 {section} (找到分頁 {sheet_name})")
+                diagnosis.append(f"✅ 生成 {section}")
                 df = pd.read_excel(xls, sheet_name)
                 generate_matching(elements, df, styles)
             else:
                 diagnosis.append(f"⚠️ 跳過 {section}: 找不到分頁 '{sheet_name}'")
-        else:
-            diagnosis.append(f"❓ 未知題型: {section}")
 
     doc.build(elements)
     buffer.seek(0)
@@ -222,8 +219,8 @@ def main_generator(excel_file):
 # 4. Streamlit UI
 # ==========================================
 
-st.set_page_config(page_title="HK Worksheet System v4.1", layout="wide")
-st.title("🇭🇰 香港小學中文試卷生成系統 (v4.1 診斷版)")
+st.set_page_config(page_title="HK Worksheet System v4.2", layout="wide")
+st.title("🇭🇰 香港小學中文試卷生成系統 (v4.2 容錯版)")
 
 if not os.path.exists("Kai.ttf"):
     st.error("⚠️ 系統偵測不到 Kai.ttf 字型檔。")
@@ -236,7 +233,6 @@ with col1:
         if st.button("🚀 生成試卷", type="primary"):
             pdf_buffer, error, diagnosis = main_generator(uploaded_file)
             
-            # 顯示診斷報告
             with col2:
                 st.subheader("🔍 系統診斷報告")
                 for msg in diagnosis:
